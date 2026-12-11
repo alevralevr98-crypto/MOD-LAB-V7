@@ -1,0 +1,91 @@
+
+name: Build MOD LAB Android ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'MOD_LAB_V3_X_Button_Hold_Menu.zip'
+      - '.github/workflows/android-arm64.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract MOD LAB source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP="MOD_LAB_V3_X_Button_Hold_Menu.zip"
+
+          if [[ ! -f "$ZIP" ]]; then
+            echo "ERROR: ZIP not found!"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -o "$ZIP" -d extracted
+
+          CMAKE_FILE=$(find extracted -name CMakeLists.txt -print -quit)
+
+          if [[ -z "$CMAKE_FILE" ]]; then
+            echo "ERROR: CMakeLists.txt missing!"
+            exit 1
+          fi
+
+          SOURCE_DIR=$(dirname "$CMAKE_FILE")
+
+          test -f "$SOURCE_DIR/src/modlab.cpp"
+          test -f "$SOURCE_DIR/src/modlab_native.cpp"
+
+          echo "MODLAB_SOURCE_DIR=$SOURCE_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: sdkmanager --install "ndk;27.0.12077973"
+
+      - name: Configure NDK
+        run: |
+          echo "ANDROID_NDK=$ANDROID_SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Configure ARM64
+        run: |
+          cmake -S "$MODLAB_SOURCE_DIR" -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build MOD LAB
+        run: cmake --build build-android --parallel 2
+
+      - name: Verify library
+        run: |
+          test -s build-android/libmodlab.so
+          file build-android/libmodlab.so
+
+      - name: Upload library
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOD-LAB-Android-ARM64
+          path: build-android/libmodlab.so
+          if-no-files-found: error
+
